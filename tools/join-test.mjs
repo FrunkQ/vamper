@@ -14,11 +14,12 @@
 //   node tools/join-test.mjs            (exits 1 if any join fails)
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { buildSync } from 'esbuild';
 
 fs.mkdirSync('.cache', { recursive: true });
 buildSync({ stdin: { contents: "export * from './src/analysis/analyzer'; export * from './src/engine/cuts'; export * from './src/engine/plan'; export * from './src/engine/riff'; export * from './src/engine/holds';", resolveDir: '.', loader: 'ts' }, bundle: true, format: 'esm', platform: 'node', outfile: '.cache/engine.mjs', logLevel: 'error' });
-const { Analyzer, Cutter, Riff, render, barStarts, followingSection, nextCut, findHolds, PASSING, RIFF_MIN_JUMPS } = await import(process.cwd() + '/.cache/engine.mjs?' + Date.now());
+const { Analyzer, Cutter, Riff, render, barStarts, followingSection, nextCut, findHolds, PASSING, RIFF_MIN_JUMPS } = await import(pathToFileURL('.cache/engine.mjs').href + '?' + Date.now());
 
 const TRACKS = ['test-124', 'test-100', 'test-120'];
 if (TRACKS.some(t => !fs.existsSync(`test-tracks/${t}.wav`))) execFileSync('node', ['tools/make-test-tracks.mjs'], { stdio: 'inherit' });
@@ -173,6 +174,26 @@ function measure(name, x, sr, bars, cut, plan) {
     if (!ok) failures++;
     console.log(`  ${what}: ${got ? got.at.toFixed(3) + ' s' + (got.held ? ' (held)' : '') : 'none'}  ${ok ? 'ok' : 'FAIL (want ' + at.toFixed(3) + ' s)'}`);
   }
+}
+
+// One-bar breaks: the last bar of each part turned down 20 dB (the music drops out for a bar, then
+// the next part comes in). No part may start on the break, or a hold would open with it: the break
+// ends the part before, and the next part starts where the music returns.
+for (const name of TRACKS) {
+  const { x, sr } = readWav(`test-tracks/${name}.wav`);
+  const analyse = pcm => { const a = new Analyzer(pcm, sr, { chunkSec: 4 }), s = { beats: [], sections: [] }; while (!a.finished) { const d = a.step(); if (d) for (const k of ['beats', 'sections']) s[k].push(...d[k]); } return s; };
+  const plain = analyse(x), bars = barStarts(plain), y = x.slice(), breaks = [];
+  for (const s of plain.sections) {
+    const i = bars.findIndex(t => Math.abs(t - s.t) < 0.05);
+    if (i < 8 || i + 4 >= bars.length) continue;
+    breaks.push([bars[i - 1], bars[i]]);
+    for (let k = Math.round(bars[i - 1] * sr); k < Math.round(bars[i] * sr); k++) y[k] *= 0.1;
+  }
+  const got = analyse(y).sections.map(s => s.t);
+  const onBreak = got.filter(t => breaks.some(([a, b]) => t > a - 0.05 && t < b - 0.05)), after = breaks.filter(([, b]) => got.some(t => Math.abs(t - b) < 0.05));
+  const ok = breaks.length > 0 && onBreak.length === 0 && after.length === breaks.length;
+  if (!ok) failures++;
+  console.log(`\n${name} with ${breaks.length} one-bar breaks: ${onBreak.length} parts start on a break, ${after.length} start where the music returns  ${ok ? 'ok' : 'FAIL'}`);
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall joins ok');
