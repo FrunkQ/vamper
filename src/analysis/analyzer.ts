@@ -1,7 +1,8 @@
-// Vendored from Gondryator (https://github.com/FrunkQ/gondryator, The Unlicense). Two changes: two unused
-// private fields removed, so the file compiles under stricter apps (see tsconfig.lib.json); and each
+// Vendored from Gondryator (https://github.com/FrunkQ/gondryator, The Unlicense). Three changes: two unused
+// private fields removed, so the file compiles under stricter apps (see tsconfig.lib.json); each
 // bar's features (drum grid, chroma, bass notes, band loudness, density) are sent in the delta as
-// `bars`, for riffing (src/engine/riff.ts).
+// `bars`, for riffing (src/engine/riff.ts); and a section never starts on a one-bar break (`breakBar`):
+// the break ends the part before it, so a hold doesn't open with it.
 // Progressive music analysis: audio -> score, front to back, in chunks.
 //
 // This is the "bands" engine: no neural stem separation. Drums are found from band-split
@@ -104,6 +105,7 @@ export class Analyzer {
   /** The song's last sections are held back until the end is known, so a fade or a closing break can be named an outro. */
   private sectionsFinal = false;
   private deferTo = -1; // a section boundary moved on to the next phrase start
+  private afterBreak = -1; // a section boundary moved on past a one-bar break (so it is not moved again)
   private prevBlockActive: Set<Stem> = new Set();
   private padEvents: ScoreEvent[] = [];
 
@@ -737,6 +739,12 @@ export class Analyzer {
         else if (boundary && !m && (b - this.lastSectionBar) % 4 === 3 && n1 >= 0.8 * n0) { boundary = false; this.deferTo = b + 1; }
       }
       if (b === this.deferTo) boundary = true;
+      // A one-bar break (the music drops out for a bar and comes back) ends the part before it:
+      // the new part starts on the bar where the music returns, not on the break or the bar before it.
+      if (boundary && b !== this.afterBreak) {
+        const skip = this.breakBar(b) ? 1 : this.breakBar(b + 1) ? 2 : 0;
+        if (skip) { boundary = false; this.deferTo = this.afterBreak = b + skip; }
+      }
       // The silence after the music has ended is not a section of its own.
       if (boundary && b > 1 && avgOf(F.slice(b - 1, b + 1), x => x.midDb) < -55) boundary = false;
       if (boundary || b - this.phraseStart >= 4) {
@@ -752,6 +760,14 @@ export class Analyzer {
       this.phraseStart = F.length + 1;
     }
     if (final && this.barsDecided === F.length && !this.sectionsFinal) { this.findOutro(); this.sectionsFinal = true; }
+  }
+
+  /** Bar b (1-based) is a one-bar break: at least BREAK_DIP dB quieter than the two bars before it and the two after. */
+  private breakBar(b: number): boolean {
+    const F = this.barFeatures as any[];
+    if (b < 3 || b + 2 > F.length) return false;
+    const before = (F[b - 3].midDb + F[b - 2].midDb) / 2, after = (F[b].midDb + F[b + 1].midDb) / 2;
+    return Math.min(before, after) - F[b - 1].midDb >= BREAK_DIP;
   }
 
   /**
@@ -1304,6 +1320,8 @@ function avgOf<T>(xs: T[], f: (x: T) => number) { return xs.reduce((a, x) => a +
 interface MomentScore { up: number; down: number; pre4: number; post1: number; drumsIn: number; drumsOut: number; ref: number }
 /** Score (about dB) a beat needs to be a moment: a bar 5 dB louder or quieter, or the drums arriving or leaving with a step. */
 const MOMENT_MIN = 5;
+/** A bar this much quieter (dB) than the bars either side of it is a one-bar break. */
+const BREAK_DIP = 3;
 /** How far (intensity units, about dB) a run of rising bars must climb to count as a build. */
 const BUILD_MIN = 5;
 
