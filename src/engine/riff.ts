@@ -16,7 +16,7 @@ export interface RiffOptions {
   seed?: number;
   /** About how many bars between jumps (default 4). */
   jumpEvery?: number;
-  /** How alike (0..1) two bars must sound for a jump between them (default 0.8). */
+  /** How alike (0..1) two bars must sound for a jump between them (default 0.8). With `seam`, a cut that sounds right makes up for some of it: down to 0.16 less where the sound across it is the same. */
   minSimilarity?: number;
   /** Loudness step (dB) of a cut from grid time `out` to grid time `into` (Cutter.score); jumps above `maxDb` are refused. */
   joinDb?: (out: number, into: number) => number;
@@ -66,6 +66,9 @@ export function seedOf(text: string): number {
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
   return h >>> 0;
 }
+
+/** How much less alike two bars may be when the sound across the cut is the same. */
+const SEAM_EASE = 0.16;
 
 interface Step { bar: number; jump: RiffJump | null }
 
@@ -123,11 +126,13 @@ export class Riff {
         if (fi && fn && fj && fp) sim = 0.65 * barSimilarity(fj, fn) + 0.35 * barSimilarity(fp, fi);
         else if (opts.joinDb) sim = 1 - (db = step())! / 6; // no features (an old score): the audio alone
         else continue;
-        if (sim < min) continue;
+        if (sim < min - (opts.seam ? SEAM_EASE : 0)) continue;
         db ??= step();
         if (db !== null && db > maxDb) continue;
+        // What the ear gets is the cut: where the sound carries straight across, the bars may differ more
+        // (a drummer's fill, a busier bass), since the music goes on from there as it was recorded.
         const seam = opts.seam?.(this.times[i + 1], this.times[j]);
-        if (seam !== undefined && seam < minSeam) continue;
+        if (seam !== undefined && (seam < minSeam || sim < min - SEAM_EASE * Math.min(1, (seam - minSeam) / (1 - minSeam)))) continue;
         out.push({ from: i, to: j, sim: Math.round(sim * 100) / 100, db: db === null ? null : Math.round(db * 10) / 10, ...(seam === undefined ? {} : { seam: Math.round(seam * 100) / 100 }) });
       }
       return out;
@@ -218,7 +223,7 @@ export class Riff {
         fresh.add(bar);
         past.push(bar);
         const back = repeatedAgo(past);
-        if (back) score -= 0.8 * (1 - back / MEMORY);
+        if (back) score -= 1.1 * (1 - back / MEMORY);
       }
       if (score > top) { top = score; best = steps; }
     }

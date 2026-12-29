@@ -14,13 +14,13 @@ Vamper: music that waits for the game (named after *vamping*, holding a phrase u
 
 ## Rules of the engine
 
-- Cut, fade and fit code lives only in `src/engine/cuts.ts`, so the deck and the join test can't drift apart. If you change how a join is made, `npm test` must still pass, and add a case if you found a new way to fail.
+- Cut, fade and fit code lives only in `src/engine/cuts.ts`, so the deck and the join test can't drift apart. If you change how a join is made, `npm test` must still pass, and add a case if you found a new way to fail. For riffs, compare versions on real songs with `tools/riff-probe.mjs --engine <other checkout>`.
 - Never assume a fixed tempo: lengths come from refined downbeats of the recording.
 - The vendored analyser (`src/analysis`, `src/score/types.ts`) is unchanged from Gondryator commit 2f0fa70, except two unused fields removed from `analyzer.ts` the per-bar features sent as `score.bars` (for riffing), and a section never starting on a one-bar break (`breakBar`). If you change it, say so at the top of the file, and bump `ENGINE_KEY` in `src/score/cache.ts` when the score changes.
 - The voice pass (`src/analysis/voice.ts`, cut down from Gondryator's sound pass) is the only neural model, and it is optional: `new Looper({ voice })` turns it on, the app does, other apps must serve `public/models/` to use it. It runs after the fast analysis and never blocks playing; keep it that way. `@mediapipe/tasks-audio` is pinned exactly because its WebAssembly files in `public/models/mediapipe/` must match it: update both together. Voice decisions live in `plan.ts` (`voiceAcross`, `nextCut`), so the join test can check them. `?novoice` turns the pass off in the app; `window.__vamper` is the page's Looper, for headless checks.
 
 - Holds (which parts of a song the page waits in, riff or loop) are found by `src/engine/holds.ts`, pure, and tested in `tools/join-test.mjs`; `Looper.autoHold` does the waiting. The page only arms and lists them: keep the deciding in the engine.
-- Riffing lives in `src/engine/riff.ts` (the bar graph and the seeded walk), pure like `plan.ts`, so the join test walks the same graph the deck plays. The deck plays one segment per run of bars in order and asks `Riff.next()` for the next; keep the walk's rules (phrase place, no repeated jump, voice) there and tested in `tools/join-test.mjs`.
+- Riffing lives in `src/engine/riff.ts` (the bar graph and the seeded walk), pure like `plan.ts`, so the join test walks the same graph the deck plays. The deck plays one segment per run of bars in order and asks `Riff.next()` for the next; keep the walk's rules (phrase place, no repeated jump, voice) and its planning there and tested in `tools/join-test.mjs`.
 
 ## Deploy
 

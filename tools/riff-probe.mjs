@@ -4,7 +4,7 @@
 //   tape     share of the walk's four-bar stretches that were already played in the last 16 bars;
 //   and over all the jumps (and, apart, the loop wraps) as they are cut:
 //   late     how far (ms) the hits after the join fall from where the song itself would have put them,
-//            measured over the whole bar after it; only where the two bars' hits agree (r over 0.6);
+//            measured over the whole bar after it; only where the two bars' hits agree (r over 0.6, so rarely on live drums);
 //   seam     how alike (0..1) the sound is either side of the cut (Cutter.seam of this version).
 //   node tools/riff-probe.mjs [--engine <other checkout>] [--json] <songs...>   (needs ffmpeg)
 import fs from 'node:fs';
@@ -40,7 +40,7 @@ function late(x, sr, jOut, jIn, bar) {
   return { ms: best / 2, r };
 }
 
-const all = { parts: 0, riffs: 0, jumps: [], places: [], late: [], seam: [], wseam: [], heard: [], tape: [] };
+const all = { short: 0, few: 0, family: 0, parts: 0, riffs: 0, jumps: [], places: [], late: [], seam: [], wseam: [], heard: [], tape: [] };
 for (const file of files) {
   const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-ac', '1', '-ar', '44100', '-f', 'f32le', '-'], { maxBuffer: 1 << 30 });
   const x = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)), sr = 44100;
@@ -54,7 +54,12 @@ for (const file of files) {
     S.parts++; all.parts++;
     const r = new E.Riff(score, s.t, end, { seed: 5, joinDb: db, ...(cut.seam ? { seam: (o, k) => cut.seam(o, k) } : {}) });
     all.places.push(r.jumpCount);
-    if (r.jumpCount < 3) return;
+    if (r.jumpCount < 3) {
+      // Why it only loops: too short to have two like places, or long enough but its bars differ; and whether a like part elsewhere could lend it bars.
+      all[n <= 8 ? 'short' : 'few']++;
+      if (s.group !== undefined && score.sections.some((o, k) => k !== i && o.group === s.group)) all.family++;
+      return;
+    }
     S.riffs++; all.riffs++;
     const runs = [], full = [];
     r.start(0);
@@ -80,5 +85,5 @@ for (const file of files) {
   if (!json) console.log(`${path.basename(file).slice(0, 40).padEnd(40)} parts ${S.parts} riff ${S.riffs}  heard ${mean(S.heard).toFixed(2)} tape ${mean(S.tape).toFixed(2)}  late median ${med(S.late).toFixed(1)} p90 ${pct(S.late, 0.9).toFixed(1)} ms (${S.late.length}/${S.seam.length})  seam ${med(S.seam).toFixed(2)} p10 ${pct(S.seam, 0.1).toFixed(2)}`);
 }
 fs.rmSync(tmp, { recursive: true });
-const out = { songs: files.length, parts: all.parts, riffs: all.riffs, jumpsPerPart: mean(all.places), jumpsIn64: mean(all.jumps), heard: mean(all.heard), tape: mean(all.tape), late: { n: all.late.length, of: all.seam.length, median: med(all.late), p90: pct(all.late, 0.9), over5: mean(all.late.map(v => +(v > 5))) }, seam: { median: med(all.seam), p10: pct(all.seam, 0.1) }, wrapSeam: { median: med(all.wseam), p10: pct(all.wseam, 0.1) } };
+const out = { songs: files.length, parts: all.parts, riffs: all.riffs, loops: { short: all.short, few: all.few, withLikePart: all.family }, jumpsPerPart: mean(all.places), jumpsIn64: mean(all.jumps), heard: mean(all.heard), tape: mean(all.tape), late: { n: all.late.length, of: all.seam.length, median: med(all.late), p90: pct(all.late, 0.9), over5: mean(all.late.map(v => +(v > 5))) }, seam: { median: med(all.seam), p10: pct(all.seam, 0.1) }, wrapSeam: { median: med(all.wseam), p10: pct(all.wseam, 0.1) } };
 console.log('TOTAL ' + JSON.stringify(out, (k, v) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v)));
