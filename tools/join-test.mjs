@@ -11,18 +11,32 @@
 // phrase kept, the same seed replays it, a sung line stops jumps), and measures those joins too.
 // Last it finds the holds of each track (src/engine/holds.ts): whole bars inside a section, a riff
 // where there are jumps, a loop everywhere once a sung line covers the song, the two longest riffs and loops suggested.
-//   node tools/join-test.mjs            (exits 1 if any join fails)
+//   node tools/join-test.mjs [track]    (every track at once, each in its own process, or just one; exits 1 if any join fails)
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { buildSync } from 'esbuild';
 
+const ALL = ['test-124', 'test-100', 'test-120'], only = process.argv[2];
+if (ALL.some(t => !fs.existsSync(`test-tracks/${t}.wav`))) execFileSync('node', ['tools/make-test-tracks.mjs'], { stdio: 'inherit' });
+if (!only) {
+  const runs = await Promise.all(ALL.map(t => new Promise(done => {
+    let text = '';
+    const p = spawn(process.execPath, [process.argv[1], t]);
+    for (const s of [p.stdout, p.stderr]) s.on('data', d => { text += d; });
+    p.on('close', code => done({ text, code }));
+  })));
+  for (const r of runs) process.stdout.write(r.text);
+  const bad = runs.filter(r => r.code !== 0).length;
+  console.log(bad ? `\n${bad} of ${ALL.length} tracks failed` : `\nall ${ALL.length} tracks ok`);
+  process.exit(bad ? 1 : 0);
+}
+if (!ALL.includes(only)) { console.error(`no such track: ${only}`); process.exit(1); }
+const TRACKS = [only], bundle = `.cache/engine-${only}.mjs`;
 fs.mkdirSync('.cache', { recursive: true });
-buildSync({ stdin: { contents: "export * from './src/analysis/analyzer'; export * from './src/engine/cuts'; export * from './src/engine/plan'; export * from './src/engine/riff'; export * from './src/engine/holds';", resolveDir: '.', loader: 'ts' }, bundle: true, format: 'esm', platform: 'node', outfile: '.cache/engine.mjs', logLevel: 'error' });
-const { Analyzer, Cutter, Riff, render, barStarts, followingSection, nextCut, findHolds, PASSING, RIFF_MIN_JUMPS } = await import(pathToFileURL('.cache/engine.mjs').href + '?' + Date.now());
+buildSync({ stdin: { contents: "export * from './src/analysis/analyzer'; export * from './src/engine/cuts'; export * from './src/engine/plan'; export * from './src/engine/riff'; export * from './src/engine/holds';", resolveDir: '.', loader: 'ts' }, bundle: true, format: 'esm', platform: 'node', outfile: bundle, logLevel: 'error' });
+const { Analyzer, Cutter, Riff, render, barStarts, followingSection, nextCut, findHolds, PASSING, RIFF_MIN_JUMPS } = await import(pathToFileURL(bundle).href + '?' + Date.now());
 
-const TRACKS = ['test-124', 'test-100', 'test-120'];
-if (TRACKS.some(t => !fs.existsSync(`test-tracks/${t}.wav`))) execFileSync('node', ['tools/make-test-tracks.mjs'], { stdio: 'inherit' });
 fs.mkdirSync('test-tracks/out', { recursive: true });
 
 function readWav(file) {
@@ -69,9 +83,9 @@ for (const name of TRACKS) {
 
   // A riff on eight bars from the same place, 32 bars long, as the deck plays it: one segment per run.
   const riffScore = score;
-  const P = [bars[i0], bars[i0 + 8]], db = (o, i) => cut.score(cut.join(o), cut.join(i)).db;
+  const P = [bars[i0], bars[i0 + 8]], db = (o, i) => cut.score(cut.join(o), cut.join(i)).db, seam = (o, i) => cut.seam(o, i);
   const walk = (seed, sc = riffScore) => {
-    const r = new Riff(sc, P[0], P[1], { seed, joinDb: db }), runs = [];
+    const r = new Riff(sc, P[0], P[1], { seed, joinDb: db, seam }), runs = [];
     r.start(0);
     while (r.path.length < 32) runs.push(r.next());
     return { r, runs };
@@ -95,11 +109,14 @@ for (const name of TRACKS) {
   // A sung line over the whole passage: no jumps, only the loop's own wrap.
   const sung = { ...riffScore, envelopes: { voice: { rate: 1, values: Array(Math.ceil(x.length / sr)).fill(0.9) } }, soundsFrontier: x.length / sr };
   rules.push(['a sung line everywhere stops every jump', walk(7, sung).runs.every(u => !u.jump)]);
+  const twice = walk(7); while (twice.r.path.length < 64) twice.runs.push(twice.r.next());
+  rules.push(['it uses every bar within 64', new Set(twice.r.path).size === r.bars]);
+  rules.push(['a jump into a sung line that turns up mid-riff is dropped', (() => { const w = new Riff({ ...sung, envelopes: {} }, P[0], P[1], { seed: 7, joinDb: db, seam }); w.start(0); w.next(); Object.assign(w['score'].envelopes, sung.envelopes); w.next(); return [1, 2, 3, 4].every(() => !w.next().jump); })()]);
   for (const [what, ok] of rules) { if (!ok) failures++; console.log(`  ${what}: ${ok ? 'ok' : 'FAIL'}`); }
   measure(name + '-riff', x, sr, bars, cut, riffPlan);
 
   // The holds: what the page arms when a song is dropped in.
-  const tools = { riff: (a, b) => new Riff(score, a, b, { joinDb: db }), joinDb: db };
+  const tools = { riff: (a, b) => new Riff(score, a, b, { joinDb: db, seam }), joinDb: db };
   const holds = findHolds(score, tools), sungHolds = findHolds(sung, tools);
   console.log(`\n${name} holds: ${holds.map(h => `${h.name} ${h.mode}${h.suggested ? '*' : ''} bars ${h.bars}${h.jumps ? ' jumps ' + h.jumps : ''}${h.rough ? ' rough' : ''}`).join(', ')}`);
   const whole = t => bars.some(b => Math.abs(b - t) < 1e-6);
@@ -149,11 +166,11 @@ function measure(name, x, sr, bars, cut, plan) {
   }
 }
 
-// Voice-aware changes (plan.ts nextCut), on a made-up voice curve over the last track: a sung line
+// Voice-aware changes (plan.ts nextCut), on a made-up voice curve over one track: a sung line
 // across the next two bar lines makes a change wait for the third; with no voice it doesn't wait;
 // a line across every bar in reach falls back to the least-bad one (a phrase start if there is one).
-{
-  const name = TRACKS.at(-1), { x, sr } = readWav(`test-tracks/${name}.wav`), a = new Analyzer(x, sr, { chunkSec: 4 });
+if (only === 'test-120') {
+  const name = only, { x, sr } = readWav(`test-tracks/${name}.wav`), a = new Analyzer(x, sr, { chunkSec: 4 });
   const score = { beats: [], sections: [], phrases: [], envelopes: {}, soundsFrontier: x.length / sr };
   while (!a.finished) { const d = a.step(); if (d) for (const k of ['beats', 'sections', 'phrases']) score[k].push(...d[k]); }
   const bars = barStarts(score), rate = 1 / 0.975, n = Math.ceil((x.length / sr) * rate);
@@ -194,6 +211,20 @@ for (const name of TRACKS) {
   const ok = breaks.length > 0 && onBreak.length === 0 && after.length === breaks.length;
   if (!ok) failures++;
   console.log(`\n${name} with ${breaks.length} one-bar breaks: ${onBreak.length} parts start on a break, ${after.length} start where the music returns  ${ok ? 'ok' : 'FAIL'}`);
+}
+
+// Lining up (Cutter.align): the same bars, but the incoming side is moved by a few ms, as when the
+// attack finder picks a different hit there; the cut must come back to the true place, to 0.1 ms.
+{
+  const { x, sr } = readWav(`test-tracks/${only}.wav`), a = new Analyzer(x, sr, { chunkSec: 4 }), score = { beats: [], sections: [] };
+  while (!a.finished) { const d = a.step(); if (d) for (const k of ['beats', 'sections']) score[k].push(...d[k]); }
+  const cut = new Cutter(x, sr), bars = barStarts(score), s = score.sections.find(s => s.label !== 'intro' && s.label !== 'breakdown'), k = bars.findIndex(t => Math.abs(t - s.t) < 0.05);
+  const out = cut.attack(bars[k]), into = cut.attack(bars[k + 4]);
+  for (const ms of [-15, -4, 0, 4, 15]) {
+    const off = ((cut.align(out, into + Math.round((ms * sr) / 1000)) - cut.align(out, into)) / sr) * 1000, ok = Math.abs(off) <= 0.1;
+    if (!ok) failures++;
+    console.log(`${only}: a cut ${ms} ms off is lined up to within ${Math.abs(off).toFixed(2)} ms  ${ok ? 'ok' : 'FAIL'}`);
+  }
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall joins ok');
