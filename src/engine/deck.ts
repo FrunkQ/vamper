@@ -174,7 +174,7 @@ export class Deck {
   /** A riff over [a, b) on this song: its bar graph, with each jump's cut measured by the Cutter. */
   riffOn(a: number, b: number, opts: RiffOptions = {}): Riff {
     const c = this.cutter!;
-    return new Riff(this.score!, a, b, { joinDb: (o, i) => c.score(c.join(o), c.join(i)).db, ...opts });
+    return new Riff(this.score!, a, b, { joinDb: (o, i) => c.score(c.join(o), c.join(i)).db, seam: (o, i) => c.seam(o, i), ...opts });
   }
 
   /** Stop looping: play on past the loop's end into the rest of the song. */

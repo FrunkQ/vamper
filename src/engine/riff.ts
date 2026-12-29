@@ -2,10 +2,12 @@
 // A graph over the passage's bars says which bar may follow which: always the next one (the last
 // bar's next is the first, the loop's own wrap), plus a jump i -> j wherever bar j sounds like the
 // bar that would have followed i (and j's bar before sounds like i), and the cut is not a loudness
-// step. A seeded walk then picks the bars: mostly in order, a jump every few bars, preferably where
-// a phrase starts, never the same jump twice running, never out of or into a sung line, and always
-// to the same place in a phrase (the song's own phrases, from the score), so the music keeps
-// breathing in fours. Pure, so the deck and the Node join test share it.
+// step, and what rings across the bar line is alike. A seeded walk then picks the bars: mostly in
+// order, a jump every few bars, preferably where a phrase starts, never the same jump twice running,
+// never out of or into a sung line, and always to the same place in a phrase (the song's own phrases,
+// from the score), so the music keeps breathing in fours. It remembers and thinks ahead: every few
+// bars it makes up a handful of ways to play the next sixteen and takes the one with the best cuts
+// and the least of what was just heard (see plan()). Pure, so the deck and the Node join test share it.
 import type { BarFeature, Score } from '../score/types';
 import { voiceAcross, VOICE_QUIET } from './plan';
 
@@ -18,15 +20,24 @@ export interface RiffOptions {
   minSimilarity?: number;
   /** Loudness step (dB) of a cut from grid time `out` to grid time `into` (Cutter.score); jumps above `maxDb` are refused. */
   joinDb?: (out: number, into: number) => number;
+  /** How alike (0..1) the sound is either side of a cut from grid time `out` to `into` (Cutter.seam); jumps below `minSeam` are refused. */
+  seam?: (out: number, into: number) => number;
+  /** Default 0.6. */
+  minSeam?: number;
   /** Default 3 dB, the level at which a loop's wrap is flagged as likely audible. */
   maxDb?: number;
 }
 
-/** A possible jump: after bar `from` (0-based in the passage) play bar `to`; how alike the bars are (0..1) and the cut's loudness step (dB, null when not measured). */
-export interface RiffJump { from: number; to: number; sim: number; db: number | null }
+/** A possible jump: after bar `from` (0-based in the passage) play bar `to`; how alike the bars are (0..1), the cut's loudness step (dB, null when not measured) and how alike the sound is across it (0..1, when measured). */
+export interface RiffJump { from: number; to: number; sim: number; db: number | null; seam?: number }
 
 /** A stretch the deck plays in one go: grid times `from`..`to` (whole bars in order), entered by `jump` (null: the start, or the loop's wrap). */
 export interface RiffRun { from: number; to: number; first: number; jump: RiffJump | null }
+
+/** The walk plans this many bars ahead, plays this many of them before it plans again, and picks from this many plans. */
+const PLAN_BARS = 16, PLAN_KEEP = 8, PLANS = 40;
+/** It counts a stretch of four bars as repeated when it was played within this many bars. */
+const MEMORY = 48;
 
 /** How alike two bars sound, 0..1: drum grid, harmony and bass notes (as the analyser compares phrases), less a little for a loudness difference. */
 export function barSimilarity(a: BarFeature, b: BarFeature): number {
@@ -56,6 +67,8 @@ export function seedOf(text: string): number {
   return h >>> 0;
 }
 
+interface Step { bar: number; jump: RiffJump | null }
+
 export class Riff {
   /** Downbeat times of the passage's bars, plus its end: bar k is times[k]..times[k + 1]. */
   readonly times: number[];
@@ -70,9 +83,16 @@ export class Riff {
   private rng: () => number;
   private every: number;
   private since = 0;
-  private gap = 0;
   private lastJump = '';
-  private upcoming: { bar: number; jump: RiffJump | null } = { bar: 0, jump: null };
+  /** The bars planned but not yet played, each with the jump into it, if any. */
+  private queue: Step[] = [];
+  /** How well the passage's last bar leads back to its first (0..1): as well as the best place inside it where a like bar comes round again. */
+  readonly wrap: number;
+  /** The bars played (0-based in the passage), the latest last (up to MEMORY), and when each was last played (never: absent). */
+  private played: number[] = [];
+  private heard = new Map<number, number>();
+  private step = 0;
+  private upcoming: Step = { bar: 0, jump: null };
   private firstBar: number;
 
   constructor(private score: Score, from: number, to: number, opts: RiffOptions = {}) {
@@ -87,8 +107,7 @@ export class Riff {
     });
     this.rng = seeded(opts.seed ?? 1);
     this.every = Math.max(2, opts.jumpEvery ?? 4);
-    this.gap = this.every;
-    const min = opts.minSimilarity ?? 0.8, maxDb = opts.maxDb ?? 3;
+    const min = opts.minSimilarity ?? 0.8, maxDb = opts.maxDb ?? 3, minSeam = opts.minSeam ?? 0.6;
     const feats = this.times.slice(0, n).map(t => score.bars?.find(b => Math.abs(b.t - t) < 0.05) ?? null);
     this.jumps = this.times.slice(0, n).map((_, i) => {
       const out: RiffJump[] = [], nat = (i + 1) % n;
@@ -107,10 +126,19 @@ export class Riff {
         if (sim < min) continue;
         db ??= step();
         if (db !== null && db > maxDb) continue;
-        out.push({ from: i, to: j, sim: Math.round(sim * 100) / 100, db: db === null ? null : Math.round(db * 10) / 10 });
+        const seam = opts.seam?.(this.times[i + 1], this.times[j]);
+        if (seam !== undefined && seam < minSeam) continue;
+        out.push({ from: i, to: j, sim: Math.round(sim * 100) / 100, db: db === null ? null : Math.round(db * 10) / 10, ...(seam === undefined ? {} : { seam: Math.round(seam * 100) / 100 }) });
       }
       return out;
     });
+    const first = feats[0], last = feats[n - 1];
+    let wrap = first && last ? 0 : 1;
+    if (first && last) for (let k = 0; k < n - 1; k++) {
+      const a = feats[k], b = feats[k + 1];
+      if (a && b && this.places[k + 1] === this.places[0]) wrap = Math.max(wrap, 0.65 * barSimilarity(b, first) + 0.35 * barSimilarity(a, last));
+    }
+    this.wrap = wrap;
   }
 
   get bars() { return this.times.length - 1; }
@@ -133,7 +161,7 @@ export class Riff {
   }
 
   /** Start (or restart) the walk at bar k; the next run begins there. */
-  start(k: number) { this.upcoming = { bar: Math.max(0, Math.min(this.bars - 1, k)), jump: null }; this.since = 0; }
+  start(k: number) { this.upcoming = { bar: Math.max(0, Math.min(this.bars - 1, k)), jump: null }; this.since = 0; this.queue = []; }
 
   /** The next stretch to play: from the bar chosen last time, in order, until the walk jumps or wraps. */
   next(): RiffRun {
@@ -148,23 +176,65 @@ export class Riff {
     return { from: this.times[first.bar], to: this.times[k + 1], first: first.bar, jump: first.jump };
   }
 
-  /** What follows bar i: the next bar, or (every few bars, preferably at a phrase start) a jump. */
-  private after(i: number): { bar: number; jump: RiffJump | null } {
-    const n = this.bars, nat = (i + 1) % n;
+  /** What follows bar i, from the plan (made afresh when it runs out, or when a voice turns out to lie across its next jump). */
+  private after(i: number): Step {
     this.since++;
-    const phraseStart = this.places[nat] === 0;
-    if (this.since < this.gap || (!phraseStart && this.since < this.gap + 2)) return { bar: nat, jump: null };
-    const options = this.jumps[i].filter(j => `${j.from}>${j.to}` !== this.lastJump && this.voiceClear(j));
-    if (!options.length) return { bar: nat, jump: null };
-    // Better matches are likelier, but any good jump can come up.
-    const w = options.map(j => (j.sim - 0.7) ** 2 + 0.01), total = w.reduce((a, b) => a + b, 0);
-    let r = this.rng() * total, pick = options[0];
-    for (let q = 0; q < options.length; q++) { r -= w[q]; if (r <= 0) { pick = options[q]; break; } }
-    this.since = 0;
-    this.gap = this.every - 1 + Math.floor(this.rng() * 3);
-    this.lastJump = `${pick.from}>${pick.to}`;
-    return { bar: pick.to, jump: pick };
+    const planned = this.queue[0];
+    if (!planned || (planned.jump && !this.voiceClear(planned.jump))) this.queue = this.plan(i).slice(0, PLAN_KEEP);
+    const d = this.queue.shift()!;
+    if (d.jump || d.bar !== i + 1) this.since = 0;
+    if (d.jump) this.lastJump = `${d.jump.from}>${d.jump.to}`;
+    return d;
   }
 
-  private note(k: number) { this.path.push(this.firstBar + k); if (this.path.length > 64) this.path.shift(); }
+  /**
+   * The next PLAN_BARS bars after bar i: the best of PLANS made up at random. A plan loses for every
+   * join (more for a poorer match, the loop's own wrap included, so a part whose last bar leads
+   * elsewhere is left before its end) and for every four bars in a row that were played not long ago
+   * (more the more recent), and gains for bars not heard yet or not for a while.
+   */
+  private plan(i: number): Step[] {
+    const clear = this.jumps.map(js => js.filter(j => this.voiceClear(j)));
+    let best: Step[] = [], top = -Infinity;
+    for (let p = 0; p < PLANS; p++) {
+      const steps: Step[] = [], past = [...this.played], fresh = new Set<number>();
+      let bar = i, since = this.since, score = 0, lastJump = this.lastJump;
+      for (let k = 0; k < PLAN_BARS; k++) {
+        const nat = (bar + 1) % this.bars;
+        let jump: RiffJump | null = null;
+        // Mostly in order: a jump after at least `every` - 1 bars, usually where a phrase starts.
+        if (since >= this.every - 1 && this.rng() < (this.places[nat] === 0 ? 0.6 : since > this.every ? 0.25 : 0.08)) {
+          const o = clear[bar].filter(j => `${j.from}>${j.to}` !== lastJump);
+          jump = o[Math.floor(this.rng() * o.length)] ?? null;
+        }
+        if (jump) { score -= 0.3 + 3 * (1 - (jump.sim + (jump.seam ?? jump.sim)) / 2); lastJump = `${jump.from}>${jump.to}`; }
+        else if (nat !== bar + 1) score -= 0.3 + 3 * (1 - this.wrap);
+        since = jump || nat !== bar + 1 ? 1 : since + 1;
+        bar = jump ? jump.to : nat;
+        steps.push({ bar, jump });
+        const ago = this.heard.get(bar);
+        if (ago === undefined && !fresh.has(bar)) score += 0.6;
+        else score += 0.3 * Math.min(1, fresh.has(bar) ? 0 : (this.step + k - ago!) / this.bars);
+        fresh.add(bar);
+        past.push(bar);
+        const back = repeatedAgo(past);
+        if (back) score -= 0.8 * (1 - back / MEMORY);
+      }
+      if (score > top) { top = score; best = steps; }
+    }
+    return best;
+  }
+
+  private note(k: number) { this.heard.set(k, this.step++); this.played.push(k); if (this.played.length > MEMORY) this.played.shift(); this.path.push(this.firstBar + k); if (this.path.length > 64) this.path.shift(); }
+}
+
+/** How many bars ago the last four bars of `past` were played in the same order, or 0 if they weren't within MEMORY. */
+function repeatedAgo(past: number[]): number {
+  const n = past.length;
+  for (let back = 1; back <= MEMORY && back + 4 <= n; back++) {
+    let same = true;
+    for (let q = 1; q <= 4 && same; q++) same = past[n - q] === past[n - q - back];
+    if (same) return back;
+  }
+  return 0;
 }
