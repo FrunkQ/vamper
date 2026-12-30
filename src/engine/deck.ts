@@ -5,9 +5,10 @@
 import { Cutter, fadeCurve, type JoinScore, type Segment } from './cuts';
 import { nextCut, voiceAcross, type Quantise } from './plan';
 import { Riff, type RiffOptions } from './riff';
+import { every } from './ticker';
 import type { Score } from '../score/types';
 
-/** Queue the next segment when the current one has this long left (more than a background tab's 1 s timer). */
+/** Queue the next segment when the current one has this long left (plenty for a busy page; the timer itself keeps going in a hidden one, see ticker.ts). */
 const LOOKAHEAD = 2.5;
 /** The soonest a change can land after the button is pressed. */
 const MARGIN = 0.12;
@@ -59,11 +60,11 @@ export class Deck {
   joins: JoinLog[] = [];
   onChange: (() => void) | null = null;
 
-  private timer: ReturnType<typeof setInterval>;
+  private stopTimer: () => void;
 
   constructor() {
     this.fade.connect(this.out).connect(this.ctx.destination);
-    this.timer = setInterval(() => this.tick(), 40);
+    this.stopTimer = every(40, () => this.tick());
   }
 
   /** Output level (linear gain, 1 = as recorded), ramped over `rampSec` so a fade is click-free. */
@@ -85,7 +86,7 @@ export class Deck {
   /** Stop for good: release the audio device and the timer. */
   dispose() {
     this.stop();
-    clearInterval(this.timer);
+    this.stopTimer();
     void this.ctx.close();
   }
 

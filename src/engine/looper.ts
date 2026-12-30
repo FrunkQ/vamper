@@ -12,6 +12,7 @@ import { Analyzer } from '../analysis/analyzer';
 import { Cutter } from './cuts';
 import { Deck, type JoinLog } from './deck';
 import { barIndexAt, barStarts, lastBar, sectionNames, type Quantise } from './plan';
+import { every } from './ticker';
 import { seedOf, type Riff, type RiffOptions } from './riff';
 import { findHolds, type Hold } from './holds';
 import { applyDelta, emptyScore, type Score, type ScoreDelta } from '../score/types';
@@ -91,7 +92,7 @@ export class Looper {
   autoHold = false;
   /** The cue release() let go of: not held again until the playhead has left it. */
   private released: Cue | null = null;
-  private watcher: ReturnType<typeof setInterval>;
+  private stopWatching: () => void;
   private workers = new Map<Song, Worker>();
   private passes = new Map<Song, VoicePass>();
   /** Called whenever the score grows or the playback state changes. */
@@ -99,7 +100,7 @@ export class Looper {
 
   constructor(private options: LooperOptions = {}) {
     this.deck.onChange = () => this.onChange?.();
-    this.watcher = setInterval(() => this.watch(), 50);
+    this.stopWatching = every(50, () => this.watch());
   }
 
   /** How far the current song's voice pass has got (state 'off' when it isn't running for this song). */
@@ -300,7 +301,7 @@ export class Looper {
   /** Output level, 0..1 linear gain, faded over `rampSec`. */
   setVolume(gain: number, rampSec = 0) { this.deck.setVolume(gain, rampSec); }
   /** Done with this Looper: stops the worker, the audio and the AudioContext. */
-  dispose() { clearInterval(this.watcher); for (const w of this.workers.values()) w.terminate(); for (const p of this.passes.values()) p.stop(); this.workers.clear(); this.passes.clear(); this.deck.dispose(); }
+  dispose() { this.stopWatching(); for (const w of this.workers.values()) w.terminate(); for (const p of this.passes.values()) p.stop(); this.workers.clear(); this.passes.clear(); this.deck.dispose(); }
 
   /** The cue in play: the one last chosen while it is still targeted or playing, else the cue under the playhead. */
   currentCue(): number {
