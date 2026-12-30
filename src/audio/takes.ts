@@ -46,11 +46,20 @@ const BANDS = 24, FFT_N = 4096, EVERY = 10;
 interface Chunk { at: number; L: Float32Array; R: Float32Array }
 interface Gap { from: number; to: number }
 
-/** Is a short gap the end of a song? `unlike` is how different the sound is after it (0 same, 1 very), `sung` how long the song had run. */
+/** A gap this soon before a longer one is only the song dying away. */
+const TAIL = 4;
+/** Less sound than this between two silences is a click or a last echo, not worth a mention. */
+const CRUMB = 5;
+
+/**
+ * Is a short gap the end of a song? `unlike` is how different the sound is after it (0 same, 1 very),
+ * `sung` how long the song had run. On real songs (tools/take-probe.mjs) a stop of a second comes
+ * back as much the same sound, two songs by one band are 0.32 apart at the closest, most over 0.4.
+ */
 export function endsSong(gapSec: number, unlike: number, sung: number): boolean {
   if (gapSec >= SURE) return true;
-  const need = gapSec >= 1.5 ? 0.3 : gapSec >= 0.8 ? 0.4 : 0.5;
-  return unlike >= need + (sung < MIN_SONG ? 0.15 : 0);
+  const need = gapSec >= 1.5 ? 0.2 : gapSec >= 0.8 ? 0.28 : 0.45;
+  return unlike >= need + (sung < MIN_SONG ? 0.2 : sung < 90 ? 0.1 : 0);
 }
 
 export class TakeFinder {
@@ -137,7 +146,9 @@ export class TakeFinder {
     while (this.gaps.length) {
       const g = this.gaps[0], after = (this.lastLoud - g.to) / this.rate;
       if (!now && after < COMPARE) return;
+      const then = this.gaps[1], long = (x: Gap) => x.to - x.from;
       this.gaps.shift();
+      if (then && then.from - g.to < TAIL * this.rate && long(then) > long(g)) continue;
       const unlike = after < COMPARE_MIN ? 0 : this.unlike(g), sec = (g.to - g.from) / this.rate, sung = (g.from - this.from) / this.rate;
       const cut = endsSong(sec, unlike, sung);
       this.onGap?.({ at: g.from / this.rate, sec, unlike, sung, cut });
@@ -149,9 +160,9 @@ export class TakeFinder {
   private finish(end: number, next: number, kind: TakeEnd) {
     const a = this.edge(this.from, -1, this.floor), b = this.edge(end, 1, next > end ? next : end), start = this.startKind, sec = (b - a) / this.rate;
     if (sec >= (kind === 'marked' ? 5 : this.minSong)) this.onTake?.(this.cut(a, Math.max(a, b), start, kind));
-    else this.onSkip?.(sec);
-    this.before = { from: this.from, start };
-    this.forget(this.from);
+    else if (sec >= CRUMB) this.onSkip?.(sec);
+    if (sec >= CRUMB) this.before = { from: this.from, start };
+    this.forget(this.before?.from ?? this.from);
     this.floor = b; this.power = 0; this.loudHops = 0;
     this.from = next; this.startKind = kind === 'found' ? 'found' : 'partway';
     this.lastLoud = Math.max(this.lastLoud, next);

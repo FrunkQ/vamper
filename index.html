@@ -25,7 +25,17 @@
         <span>or <u>choose one</u> from your computer</span>
         <input id="file0" type="file" accept="audio/*,.vamper" multiple hidden />
       </label>
+      <p id="rec-offer" hidden>No file? <button id="record0">⏺ Record from a tab</button> Play the song once in another tab, and Vamper records it as it goes.</p>
       <p>Vamper reads the song, finds the parts it can wait in, and plays it so the music <b>holds</b> there until you say go. The join is on the beat and you shouldn't hear it. Add a few songs and jump between them with a click, or drop in a <b>pack</b> saved on another machine. Everything happens in your browser: the songs never leave your computer.</p>
+    </section>
+    <section id="recorder" hidden>
+      <b id="rec-dot">⏺</b> <span id="rec-text"></span>
+      <span id="rec-meter"><i></i></span>
+      <button id="rec-hear" title="Hear the tab while it records. The recording is the same either way">🔊 Hearing it</button>
+      <button id="rec-mark" title="For players that run songs together: press it as a new song starts">✂ New song</button>
+      <button id="rec-join" hidden title="Vamper cut one song in two: put the piece before back on the front">⤺ Same song: join them</button>
+      <button id="rec-stop">■ Stop recording</button>
+      <p id="rec-note" class="help"></p>
     </section>
     <section id="song" hidden>
       <div id="rack"></div>

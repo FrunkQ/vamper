@@ -51,16 +51,17 @@ for (const gap of gaps) {
   for (const s of list) { truth.push({ from: now, to: now + s.L.length / rate, name: s.name }); feed(s.L, s.R); quiet(gap); }
   quiet(6); f.stop();
   console.log(`\n== ${gap} s between songs: ${takes.length} takes from ${list.length} songs`);
-  // The finder's clock starts after dropped silence only at the very start, so times match within a song.
   for (const g of seen) {
     const t = truth.find(t => g.at > t.from + 1 && g.at + g.sec < t.to - 0.2 && g.at < t.to - 1), inside = !!t;
     const wrong = inside === g.cut;
     console.log(`${wrong ? '✗' : ' '} ${inside ? 'inside ' : 'between'} at ${(g.at / 60).toFixed(2)} min, ${g.sec.toFixed(2)} s, song ${g.sung.toFixed(0)} s old: unlike ${g.unlike.toFixed(2)} (tone ${g.tone.toFixed(1)} dB, notes ${g.notes.toFixed(2)}) ${g.cut ? 'CUT' : ''} ${t?.name ?? ''}`);
   }
-  let i = 0;
+  let i = 0, over = 0; // seconds of the songs that follow, stuck to a take already counted
   for (const t of truth) {
-    const want = t.to - t.from, k = takes[i++];
-    if (!k || k.sec > want + 0.5 || k.sec < want - 12) { bad++; console.log(`✗ ${t.name}: ${want.toFixed(1)} s came out as ${k?.sec.toFixed(1)}`); if (k && k.sec > want + 5) { let extra = k.sec - want; while (extra > 20 && truth[i]) { extra -= truth[i].to - truth[i].from; i++; } } }
+    const want = t.to - t.from;
+    if (over > want / 2) { over -= want; bad++; console.log(`✗ ${t.name}: stuck to the song before`); continue; }
+    const k = takes[i++];
+    if (!k || k.sec > want + 0.5 || k.sec < want - 12) { bad++; console.log(`✗ ${t.name}: ${want.toFixed(1)} s came out as ${k?.sec.toFixed(1)}`); over = k ? k.sec - want : 0; }
     else console.log(`  ${t.name}: ${want.toFixed(1)} s, take ${k.sec.toFixed(1)} s, ${k.start}/${k.end}, ${k.dropouts} dropouts`);
   }
 }
