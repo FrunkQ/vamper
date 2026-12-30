@@ -120,7 +120,7 @@ function showTab() {
   $('rec-meter').querySelector('i')!.style.width = `${Math.round(tab.level * 100)}%`;
   $('rec-hear').hidden = !tab.canHear; $('rec-hear').textContent = tab.hearing ? '🔊 Hearing it' : '🔇 Not hearing it';
   ($('rec-mark') as HTMLButtonElement).disabled = sec < 5;
-  $('rec-join').hidden = !tab.canRejoin || reading > 0;
+  $('rec-join').hidden = !tab.canRejoin || sec === 0 || reading > 0;
   $('rec-note').className = 'help' + (bad ? ' bad' : '');
   $('rec-note').textContent = bad ?? (tabNote || 'For the best copy: the player at its top quality and full volume, with crossfade and volume levelling off. Vamper finds the beginning and end of each song. Recordings stay in this page until you close it.');
 }

@@ -71,6 +71,14 @@ sequenceDiagram
 
 You can start playing before the analysis has finished. The score only ever grows (anything already found never changes), and the waveform is shaded beyond the point the analyser has reached.
 
+## Recording from a tab
+
+A song that isn't a file can be played once in another browser tab while Vamper records it. The browser hands over the tab's sound before it reaches the speakers, in stereo, with the clean-up meant for phone calls switched off, and Vamper stores it without compressing it again. It can only be as good as what the player sends, so a file of your own is still better.
+
+The riff needs one clean, whole song, so Vamper works out where each begins and ends. A long silence is easy. A short one could be the end of a song or the band stopping dead for a beat, so Vamper waits to hear what comes next and compares: much the same sound means the same song. Slow fades are followed down to the end, the silence around is trimmed off, and adverts too short to be songs are left out. Songs that run into each other have no silence to find, which is what the **New song** button is for.
+
+Recordings live in the page until it closes. They are never uploaded, stored or put in a pack.
+
 ## Listening: how the analyser hears a song
 
 The analyser works on a mono copy, halved in sample rate until it is 30 kHz or less, cut into overlapping slices of 1024 samples every 256 samples (about every 11.6 ms). Each slice goes through a Fourier transform, which splits it into frequencies.

@@ -9,6 +9,7 @@ In film and game scoring, *vamping* is holding a phrase until the action moves o
 ## Use it
 
 1. Drop a song on the page (MP3, WAV, FLAC, OGG, M4A). It is listened to in a few seconds and remembered for next time. Then it listens for singing and talking (a few seconds more, while you can already play): a sung part repeats rather than riffs, and a change waits a bar or two rather than cut a sung line in half.
+   **No file?** In Chrome or Edge on a computer, press **Record from a tab**, pick the tab with your music player (with *Also share tab audio* on), then play the song once from its start. Vamper finds where each song begins and ends and puts it in the rack, ready to riff, a few seconds after it finishes; leave a playlist running and each song arrives in turn. For the best copy, set the player to its top quality and full volume, with crossfade and volume levelling off. If the player runs songs together, press **New song** as one starts; if Vamper cuts one song in two, press **Same song**. Recordings stay in the page for that visit: they are never uploaded, stored or put in a pack. A file of your own (FLAC or WAV best) still sounds better than any recording, and many streaming services don't allow recording, so check yours.
 2. The parts the song will wait in are coloured on the strip: green **riffs** (the band plays the part's bars in a fresh order, so a long scene doesn't hear the same tape over and over), blue **loops** (the part repeats as it is, when its bars are too different to riff on, or it is sung). Pink is singing or talking.
 3. **Play** starts from the top; the song holds at each coloured part until **Go on** (`→` or `Enter`); **Back** (`←`) returns to the part before. **Pause** (`Space`) fades out for when the phone rings, and Resume comes back in from a bar or so before. **Duck** (`D`) halves the loudness while you talk, **Mute** (`M`) silences it; both come straight back. Click a part on the strip to switch its hold on or off, click the waveform to play from there, `1`-`9` jump to a part. The readout says what the music is doing and when a change will land.
 4. **Fine-tune**, underneath, lists every part: switch one off to let the song play through it, make it riff or loop, roll another riff (🎲), or drag across the waveform and **Add** your own bars. Choices are remembered per song.
@@ -63,7 +64,7 @@ Every method and file: [docs/ENGINE.md](docs/ENGINE.md).
 
 ## Run it yourself
 
-Node 22.12 or newer: `npm install`, `npm run dev`, open the printed URL. Checks: `npm run typecheck` (the app and the stricter engine build), `npm test` (the headless join test: joins, riffs, holds, voice-aware changes), `npm run build`.
+Node 22.12 or newer: `npm install`, `npm run dev`, open the printed URL. Checks: `npm run typecheck` (the app and the stricter engine build), `npm test` (the headless checks: joins, riffs, holds, voice-aware changes, and finding songs in a recording), `npm run build`.
 
 ## Deploy (Cloudflare Workers)
 

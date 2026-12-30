@@ -24,10 +24,15 @@ song file ──decode──> AudioBuffer ──mono──> Analyzer (worker) �
 | `src/engine/riff.ts` | Riffing: `Riff` builds the bar graph of a passage (`jumps`, from `score.bars` and the Cutter's join score and seam) and walks it with a seeded random generator, planning ahead (`start(k)`, `next()` gives the next run of bars). `barSimilarity`, `seedOf`. |
 | `src/engine/plan.ts` | Musical decisions on the score: bar starts, the next beat/bar/phrase, the following section, section letters; the voice curve (`voiceAt`, `voiceAcross`) and the voice-aware next cut (`nextCut`). |
 | `src/analysis/voice.ts`, `voice.worker.ts` | The voice pass: YAMNet (via MediaPipe, WebAssembly) in a worker writes `score.envelopes.voice`, final up to `score.soundsFrontier`. Cut down from Gondryator's sound pass. The model files are `public/models/`. |
+| `src/audio/capture.ts` | `TabCapture.start()` (from a click) asks for a browser tab and records its sound: `onTake(take)` for each whole song, `onSkip`, `onStop`, `sec`, `level`, `problem`, `hearing`, `mark()`, `rejoin()`, `stop()`. `canCaptureTab()` says whether the browser can (Chrome and Edge on a computer). `takeFile(take, name)` makes a 24-bit WAV `File` for `Looper.add`. Its own audio context, so the Looper's pause doesn't touch it. |
+| `src/audio/takes.ts` | `TakeFinder`: finds where songs begin and end in a stream of sound (see [Recording](#recording)). Pure, so the capture test runs it. |
 | `src/main.ts`, `src/view.ts` | The page, a thin layer over `Looper`: the rack (songs with friendly names and a colour, kept in IndexedDB `vamper-rack` so they are back next visit), the holds found and armed on load, Play / Pause / Back / Go on, the canvas strip and waveform (singing washed pink), the fine-tune list (choices saved in `localStorage` by file hash). |
 | `src/analysis/*`, `src/score/*`, `src/audio/tags.ts` | Vendored from Gondryator, unchanged except the worker (no auto-tune), the cache's database name and the voice pass (above). |
 | `public/sw.js`, `public/manifest.webmanifest`, `public/icon*` | The installable app: manifest, icons, and a service worker that caches the page (network first) and the hashed build files (cache first) so it opens offline. Bump `CACHE` in `sw.js` if its caching rules change. |
 | `tools/join-test.mjs` | The headless join test (`npm test`): a loop-and-change session and a 32-bar riff per track, the riff walk's rules, the holds found per track, the voice-aware choice of bar on a made-up voice curve, and that no part starts on a one-bar break. |
+| `tools/capture-test.mjs` | The headless capture test (part of `npm test`): gaps, a dead stop, fades, an advert, a quiet player, songs run together, a cut undone, part-way starts and stops; each take must be the song itself. |
+| `tools/capture-tab.mjs` | The real thing: Chromium shares a playing tab with the built page, and each song must arrive whole with a riff in it. Needs Playwright and a display (`xvfb-run`). |
+| `tools/take-probe.mjs` | For real songs (`node tools/take-probe.mjs [--gaps 0.4,1] [--gain 0.1] song.wav ...`): plays them in a row through the finder and prints every gap and what was made of it. |
 | `tools/riff-probe.mjs` | For real songs (`node tools/riff-probe.mjs [--engine <other checkout>] song.mp3 ...`, needs ffmpeg): riffs on every part for 64 bars and prints how much of it is heard, how much it repeats, how far jumps land off the beat and how alike the sound is across them; with `--engine`, the same for another version. |
 | `tools/section-probe.mjs` | For real songs (`node tools/section-probe.mjs song.mp3 ...`, needs ffmpeg): every section line with the loudness and drums of the bars around it, and every one-bar break with where the nearest line sits (on the break, after it, a bar before). `-v` lists the bars. |
 
@@ -83,6 +88,19 @@ A `riff` cue (`{ mode: 'riff', seed? }`) stays inside its passage like a loop bu
 Without bar features (an old or MIDI score) the similarity is `1 − step/6`.
 
 **The walk** (`Riff.next`) plans ahead (`plan`): it makes up 40 ways to play the next 16 bars at random (in order, with jumps at least `jumpEvery − 1` bars after the last join, mostly at a phrase start, never the same jump twice running, only where `voiceClear`: no voice across the cut or the landing), scores them, and plays the first 8 bars of the best before planning again. A plan loses for each join (0.3, plus 3 × what its match lacks of 1; the loop's own wrap is matched by `Riff.wrap`, how well the last bar leads back to the first, so a part whose last bar leads elsewhere is left before its end), and for each bar that completes four in a row already played in the last 48 (up to 1.1, more the more recent); it gains for a bar not heard yet (0.6) or not for a while (up to 0.3). A planned jump is checked against the voice curve again when it comes, so the curve can arrive later. The random generator is seeded (`seed`, else `seedOf(songHash:cueStart)`), so the same cue from the same bar replays the same riff. Each run of bars in order is one segment; jumps are logged as `JoinLog` `kind: 'riff'` with `riff: { after, into, sim }` (song bars); the wrap is `kind: 'loop'`. `state().riff` has the path (song bars, latest last, including what is queued) and the passage's jump count.
+
+## Recording
+
+`TabCapture` reads the shared tab's samples straight off the track (`MediaStreamTrackProcessor`; an AudioWorklet where that is missing) and feeds `TakeFinder`, which keeps the stream on a tape in memory and a loudness per 10 ms:
+
+- **A gap** is 0.3 s or more at least 45 dB below the song's own level so far (kept between -80 and -50 dB, so the player's volume hardly matters).
+- **5 s of gap ends the song.** A shorter one waits for 12 s of what follows, and `endsSong` weighs its length against how different the sound is across it (`unlike`: loudness in 24 bands and in the twelve notes, 12 s either side): 0.45 for a gap under 0.8 s, 0.28 under 1.5 s, else 0.2, and more while the song is young. A gap within 4 s of a longer one is only the song dying away.
+- **The edges** follow a fade 12 dB further down, for up to 4 s, then keep 30 ms before and 150 ms after.
+- **Under 40 s is not a song** (an advert, a jingle): `onSkip`. Over 15 minutes is cut.
+- **No gap, no cut:** crossfaded and gapless songs come out as one, unless `mark()` cuts (at the quietest 0.1 s of the last 4 s). `rejoin()` undoes the last cut, until the next one or a minute of silence.
+- A take says what is missing: `start: 'partway'`, `end: 'stopped'`, and `dropouts` (dead silence that starts and stops in mid-wave).
+
+Chromium keeps shared sound in step with its own clock by resampling it very slightly, so a recording is never bit for bit the original.
 
 ## Holds
 
