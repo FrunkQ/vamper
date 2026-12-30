@@ -22,10 +22,12 @@ Vamper: music that waits for the game (named after *vamping*, holding a phrase u
 - Holds (which parts of a song the page waits in, riff or loop) are found by `src/engine/holds.ts`, pure, and tested in `tools/join-test.mjs`; `Looper.autoHold` does the waiting. The page only arms and lists them: keep the deciding in the engine.
 - Riffing lives in `src/engine/riff.ts` (the bar graph and the seeded walk), pure like `plan.ts`, so the join test walks the same graph the deck plays. The deck plays one segment per run of bars in order and asks `Riff.next()` for the next; keep the walk's rules (phrase place, no repeated jump, voice) and its planning there and tested in `tools/join-test.mjs`.
 
+- Recording a tab: `src/audio/capture.ts` (the browser part) and `src/audio/takes.ts` (pure: where songs begin and end). Read samples with MediaStreamTrackProcessor, not through an AudioContext: in a one-minute test the context tore the sound and the processor didn't. Recordings are for the visit only (Alex agreed to that): keep them out of IndexedDB and packs. If you change `endsSong`, run `tools/take-probe.mjs` on real songs, and `tools/capture-tab.mjs` for the real browser path.
+
 ## Deploy
 
 Live at https://vamper.sublime.co.uk, deployed by Cloudflare Workers Builds on every push to `main` (see README). The build stamp (commit and date) in the page header shows which build is live: `npm run build`, `npx wrangler deploy`, Node 22. `npm run preview` writes `.cache/artifact.html`, a one-file build for sharing before a deploy.
 
 ## Checks
 
-`npx tsc` (types), `npm test` (headless join test, about 20 s), `npm run build`.
+`npx tsc` (types), `npm test` (headless join and capture tests, about 30 s), `npm run build`.

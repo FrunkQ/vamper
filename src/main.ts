@@ -7,6 +7,8 @@ import { Looper, type Cue, type Song } from './engine/looper';
 import { voiceShare, RIFF_VOICE_MAX, RIFF_MIN_JUMPS, type Hold } from './engine/holds';
 import { barStarts, snapToBar, type Quantise } from './engine/plan';
 import { voiceModel } from './analysis/voice';
+import { TabCapture, canCaptureTab, takeFile } from './audio/capture';
+import type { Take } from './audio/takes';
 import { draw, stripHit, STRIP, type ViewState } from './view';
 
 declare const __BUILD__: string;
@@ -36,6 +38,8 @@ let built = ''; // what the cues were last built from
 let reading = 0;
 /** The files added this visit, by song hash, for saving a pack even when storage is off. */
 const files = new Map<string, File>();
+/** Songs recorded from a tab: their files, and their hashes once read. */
+const recordings = new Set<File>(), recorded = new Set<string>();
 async function addSongs(list: FileList | File[]) {
   $('welcome').hidden = true; $('song').hidden = false;
   for (const file of Array.from(list)) {
@@ -52,8 +56,8 @@ async function addSongs(list: FileList | File[]) {
           p.stage === 'analyse' ? `Listening to ${name} for the beat and the parts of the song… ${Math.round(p.done * 100)}%${p.etaSec !== null ? `, about ${Math.ceil(p.etaSec)} s left` : ''}` :
           p.cached ? `Heard ${name} before: ready at once.` : `Heard the whole of ${name}.`;
       }, looper.songs.length === 0 || !looper.deck.playing);
-      files.set(song.hash, file);
-      void keep(file, song.hash);
+      if (recordings.delete(file)) recorded.add(song.hash); // kept for this visit only: never on disk or in a pack
+      else { files.set(song.hash, file); void keep(file, song.hash); }
     } catch (e) { $('progress-text').textContent = `Couldn't open ${name}: ${(e as Error).message}`; }
     reading--;
     renderRack();
@@ -72,6 +76,63 @@ $<HTMLInputElement>('file0').onchange = e => { const f = (e.target as HTMLInputE
 window.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
 window.addEventListener('dragleave', () => document.body.classList.remove('drag'));
 window.addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); const f = e.dataTransfer?.files; if (f?.length) void addSongs(f); });
+
+// ---- recording a tab: play a song through once in another tab, and it joins the rack ----
+
+let tab: TabCapture | null = null, takes = 0, lastTake = '', tabNote = '';
+const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+async function record() {
+  if (tab) return;
+  try { tab = await TabCapture.start(); }
+  catch (e) { $('rec-offer').hidden = false; $('progress').hidden = false; $('bar').style.width = '0'; $('progress-text').textContent = (e as Error).message; $('song').hidden = false; return; }
+  $('welcome').hidden = true; $('recorder').hidden = false; tabNote = ''; lastTake = '';
+  tab.onTake = took;
+  tab.onSkip = sec => { lastTake = ''; tabNote = `Left out ${Math.round(sec)} s that was too short to be a song.`; };
+  tab.onStop = () => {
+    tab = null; document.title = 'Vamper'; showTab(); renderRack();
+    if (!looper.songs.length && !reading && !kept.length) { $('welcome').hidden = false; $('song').hidden = true; }
+  };
+  renderRack(); showTab();
+}
+function took(t: Take) {
+  const file = takeFile(t, `Recorded ${++takes}`), odd: string[] = [];
+  if (t.start === 'partway') odd.push('its beginning is missing: it was already playing');
+  if (t.end === 'stopped') odd.push('its end is missing: the recording stopped first');
+  if (t.end === 'limit') odd.push('cut off at 15 minutes');
+  if (t.dropouts) odd.push(`${t.dropouts} tiny ${t.dropouts === 1 ? 'hole' : 'holes'} in the sound: record it again for a clean copy`);
+  tabNote = `Got a song of ${clock(t.sec)}${odd.length ? ` (${odd.join('; ')})` : ', from its beginning to its end'}. It is in the rack: give it a name there.`;
+  recordings.add(file); lastTake = file.name;
+  void addSongs([file]);
+}
+/** One song was cut in two: the piece in the rack goes, and comes back whole when the song ends. */
+function joinTakes() {
+  if (!tab?.rejoin()) return;
+  const i = looper.songs.findIndex(s => s.name === lastTake && recorded.has(s.hash));
+  if (i >= 0) looper.remove(i);
+  lastTake = ''; tabNote = 'Joined: it will come through as one song.';
+}
+function showTab() {
+  $('recorder').hidden = !tab;
+  if (!tab) return;
+  const sec = tab.sec, bad = tab.problem;
+  $('rec-text').textContent = sec > 0 ? `Recording a song: ${clock(sec)}${tab.partway ? ' (joined part-way)' : ''}` : takes ? 'Waiting for the next song' : 'Ready: play the song from its start';
+  document.title = sec > 0 ? `⏺ ${clock(sec)} · Vamper` : 'Vamper · waiting';
+  $('rec-meter').querySelector('i')!.style.width = `${Math.round(tab.level * 100)}%`;
+  $('rec-hear').hidden = !tab.canHear; $('rec-hear').textContent = tab.hearing ? '🔊 Hearing it' : '🔇 Not hearing it';
+  ($('rec-mark') as HTMLButtonElement).disabled = sec < 5;
+  $('rec-join').hidden = !tab.canRejoin || sec === 0 || reading > 0;
+  $('rec-note').className = 'help' + (bad ? ' bad' : '');
+  $('rec-note').textContent = bad ?? (tabNote || 'For the best copy: the player at its top quality and full volume, with crossfade and volume levelling off. Vamper finds the beginning and end of each song. Recordings stay in this page until you close it.');
+}
+setInterval(showTab, 200); // not a frame loop: this page is hidden while the other tab plays
+$('record0').onclick = () => void record();
+$('rec-offer').hidden = !canCaptureTab();
+$('rec-hear').onclick = () => { if (tab) tab.hearing = !tab.hearing; showTab(); };
+$('rec-mark').onclick = () => tab?.mark();
+$('rec-join').onclick = joinTakes;
+$('rec-stop').onclick = () => tab?.stop();
+// Recordings go with the page, so ask before it closes.
+window.addEventListener('beforeunload', e => { if (tab || looper.songs.some(s => recorded.has(s.hash))) e.preventDefault(); });
 
 // ---- the rack is kept on disk (the browser's own storage), so it is back on the next visit ----
 
@@ -165,7 +226,7 @@ const INKS = ['', '#b5362b', '#c77a1f', '#4f8a5b', '#3f6e9c', '#6e4f9c', '#555']
 const inkOf = (s: Song) => { try { return localStorage.getItem('ink:' + s.hash) ?? ''; } catch { return ''; } };
 let rackShown = '';
 function renderRack() {
-  const key = looper.songs.map(s => `${s.hash}:${s.score.final}:${looper.voiceOf(s).state}:${inkOf(s)}`).join('|') + `:${looper.songs.indexOf(looper.song!)}:${reading}:` + kept.map(k => k.hash).join('|');
+  const key = looper.songs.map(s => `${s.hash}:${s.score.final}:${looper.voiceOf(s).state}:${inkOf(s)}`).join('|') + `:${looper.songs.indexOf(looper.song!)}:${reading}:${!!tab}:` + kept.map(k => k.hash).join('|');
   if (key === rackShown) return;
   rackShown = key;
   const box = $('rack');
@@ -176,7 +237,7 @@ function renderRack() {
     const ink = inkOf(s);
     if (ink) { el.style.borderLeftColor = ink; el.style.borderLeftWidth = '8px'; el.style.borderLeftStyle = 'solid'; }
     const state = !s.score.final ? ' · reading…' : looper.voiceOf(s).state === 'running' || looper.voiceOf(s).state === 'loading' ? ' · listening for singing…' : '';
-    el.innerHTML = `<button data-ink class="ink" title="Colour it by its feel: a fight, a forest, the sea, something eerie…" style="background:${ink || 'transparent'}"></button><button data-play title="Play this song from the top">▶</button><input value="${aliasOf(s.name, s).replace(/"/g, '&quot;')}" title="Give the song a name for the game: Tavern, Ambush, Court…" /><small>${Math.round(s.buffer.duration / 60)} min${state}</small><button data-del title="Take it out of the rack">✕</button>`;
+    el.innerHTML = `<button data-ink class="ink" title="Colour it by its feel: a fight, a forest, the sea, something eerie…" style="background:${ink || 'transparent'}"></button><button data-play title="Play this song from the top">▶</button><input value="${aliasOf(s.name, s).replace(/"/g, '&quot;')}" title="Give the song a name for the game: Tavern, Ambush, Court…" /><small>${Math.round(s.buffer.duration / 60)} min${state}${recorded.has(s.hash) ? ' · recorded, this visit only' : ''}</small><button data-del title="Take it out of the rack">✕</button>`;
     el.querySelector<HTMLButtonElement>('[data-play]')!.onclick = () => { looper.select(i); looper.play(0); };
     el.querySelector<HTMLButtonElement>('[data-ink]')!.onclick = () => { try { localStorage.setItem('ink:' + s.hash, INKS[(INKS.indexOf(ink) + 1) % INKS.length]); } catch { /* fine */ } rackShown = ''; renderRack(); };
     el.querySelector('input')!.onchange = e => { try { localStorage.setItem('alias:' + s.hash, (e.target as HTMLInputElement).value.trim()); } catch { /* fine */ } rackShown = ''; looper.onChange?.(); };
@@ -208,9 +269,15 @@ function renderRack() {
   add.innerHTML = '+ Add a song<input id="file" type="file" accept="audio/*,.vamper" multiple hidden />';
   add.querySelector('input')!.onchange = e => { const f = (e.target as HTMLInputElement).files; if (f?.length) void addSongs(f); (e.target as HTMLInputElement).value = ''; };
   box.append(add);
-  if (looper.songs.length || kept.length) {
+  if (canCaptureTab() && !tab) {
+    const rec = document.createElement('button');
+    rec.className = 'chip add'; rec.textContent = '⏺ Record from a tab'; rec.title = 'Play a song once in another tab: it is recorded as it goes, and joins the rack when it ends';
+    rec.onclick = () => void record();
+    box.append(rec);
+  }
+  if (files.size || kept.length) {
     const save = document.createElement('button');
-    save.className = 'chip add'; save.textContent = '⬇ Save as a pack'; save.title = 'One file with these songs, their names, colours and holds: drop it on Vamper on another machine, or give it to a co-GM';
+    save.className = 'chip add'; save.textContent = '⬇ Save as a pack'; save.title = 'One file with these songs (not the recorded ones), their names, colours and holds: drop it on Vamper on another machine, or give it to a co-GM';
     save.onclick = () => void savePack();
     box.append(save);
   }

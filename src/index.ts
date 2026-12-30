@@ -7,3 +7,5 @@ export { Riff, barSimilarity, seedOf, type RiffJump, type RiffOptions, type Riff
 export { findHolds, voiceShare, RIFF_VOICE_MAX, WRAP_MAX_DB, type Hold, type HoldTools } from './engine/holds';
 export { barSpan, barStarts, barIndexAt, lastBar, snapToBar, sectionNames, voiceAt, voiceAcross, type Quantise } from './engine/plan';
 export type { BarFeature, Score, Section } from './score/types';
+export { TabCapture, canCaptureTab, takeFile } from './audio/capture';
+export { TakeFinder, type Take, type TakeStart, type TakeEnd } from './audio/takes';
