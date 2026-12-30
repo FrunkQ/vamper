@@ -241,7 +241,7 @@ gantt
     Breakdown from bar 25 :a4, 20, 36
 ```
 
-Each segment is a Web Audio buffer source with its own volume control, started at an exact time on the audio clock (sample-accurate, independent of how busy the page is). The next segment is always queued 2.5 seconds ahead, so a slow or background tab can't make it late. When you ask for a change, the deck cancels anything queued that hasn't started, shortens the playing segment to end at the quantise point, and queues the new one.
+Each segment is a Web Audio buffer source with its own volume control, started at an exact time on the audio clock (sample-accurate, independent of how busy the page is). The next segment is always queued 2.5 seconds ahead, so a slow page can't make it late, and the clock that does the queueing runs in a small worker, so a hidden tab can't either, even muted. When you ask for a change, the deck cancels anything queued that hasn't started, shortens the playing segment to end at the quantise point, and queues the new one.
 
 ## Blending: how a join is made
 
